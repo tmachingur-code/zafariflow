@@ -1,0 +1,31 @@
+{
+  "name": "zafariflow",
+  "version": "1.0.0",
+  "description": "Internal order and developer project management system for ZafariTech Ltd.",
+  "private": true,
+  "main": "server.js",
+  "scripts": {
+    "start": "node server.js",
+    "dev": "node --watch server.js",
+    "admin:create": "node scripts/create-admin.js",
+    "check": "node --check server.js && node --check src/db.js && node --check src/routes/admin.js && node --check src/routes/agent.js && node --check src/routes/agent-admin.js && node --check public/app.js"
+  },
+  "engines": {
+    "node": ">=20"
+  },
+  "dependencies": {
+    "bcryptjs": "^2.4.3",
+    "better-sqlite3": "^11.8.1",
+    "connect-sqlite3": "^0.9.15",
+    "dotenv": "^16.4.7",
+    "express": "^4.21.2",
+    "express-rate-limit": "^7.5.0",
+    "express-session": "^1.18.1",
+    "helmet": "^8.0.0",
+    "sqlite3": "^6.0.1"
+  },
+  "overrides": {
+    "sqlite3": "$sqlite3",
+    "tar": "^8.0.2"
+  }
+}

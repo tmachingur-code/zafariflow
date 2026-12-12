@@ -1,0 +1,7 @@
+node_modules/
+.env
+data/*.sqlite
+data/*.sqlite-*
+public/uploads/profiles/*
+!public/uploads/profiles/.gitkeep
+.DS_Store

@@ -1,6 +1,7 @@
 const router = require("express").Router();
 const db = require("../db");
 const { logActivity } = require("../utils/audit");
+const { notifyAdmins } = require("../utils/notifications");
 const allowedStatuses = ["in_progress","review","changes_requested"];
 
 router.get("/orders", (req, res) => {
@@ -24,6 +25,8 @@ router.post("/orders/:id/updates", (req, res) => {
   db.prepare("INSERT INTO updates (order_id,user_id,message,progress) VALUES (?,?,?,?)").run(id,req.user.id,message,progress);
   db.prepare("UPDATE orders SET updated_at=CURRENT_TIMESTAMP WHERE id=?").run(id);
   logActivity(id,req.user.id,"Developer update",`Progress ${progress}%: ${message}`);
+  const orderDetails = db.prepare("SELECT order_code, project_title FROM orders WHERE id = ?").get(id);
+  notifyAdmins({ actorId: req.user.id, type: "developer_update", title: "Developer submitted an update", message: `${orderDetails.order_code} — ${orderDetails.project_title}: ${progress}% progress.`, targetPage: "orders", targetId: id });
   res.status(201).json({ message: "Update submitted." });
 });
 router.patch("/orders/:id/status", (req, res) => {
@@ -35,6 +38,8 @@ router.patch("/orders/:id/status", (req, res) => {
   if (order.status === "completed" || order.status === "cancelled") return res.status(409).json({ error: "This project is closed and cannot be changed." });
   db.prepare("UPDATE orders SET status=?,updated_at=CURRENT_TIMESTAMP WHERE id=?").run(status,id);
   logActivity(id,req.user.id,"Developer changed status",`${order.status} → ${status}.`);
+  const orderDetails = db.prepare("SELECT order_code, project_title FROM orders WHERE id = ?").get(id);
+  notifyAdmins({ actorId: req.user.id, type: "developer_status", title: "Developer updated project status", message: `${orderDetails.order_code} — ${orderDetails.project_title} is now ${status.replaceAll("_", " ")}.`, targetPage: "orders", targetId: id });
   res.json({ message: "Project status updated." });
 });
 module.exports = router;

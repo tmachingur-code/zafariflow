@@ -111,6 +111,20 @@ CREATE TABLE IF NOT EXISTS sessions (
   sess TEXT NOT NULL,
   expired INTEGER NOT NULL
 );
+CREATE TABLE IF NOT EXISTS notifications (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  actor_id INTEGER REFERENCES users(id) ON DELETE SET NULL,
+  type TEXT NOT NULL DEFAULT 'general',
+  title TEXT NOT NULL,
+  message TEXT NOT NULL,
+  target_page TEXT,
+  target_id INTEGER,
+  is_read INTEGER NOT NULL DEFAULT 0 CHECK(is_read IN (0,1)),
+  created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+);
+CREATE INDEX IF NOT EXISTS idx_notifications_user_unread
+ON notifications(user_id, is_read, created_at DESC);
 CREATE INDEX IF NOT EXISTS idx_orders_assigned ON orders(assigned_to);
 CREATE INDEX IF NOT EXISTS idx_orders_status ON orders(status);
 CREATE INDEX IF NOT EXISTS idx_orders_archived ON orders(archived_at);

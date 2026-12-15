@@ -1,6 +1,7 @@
 const router = require("express").Router();
 const db = require("../db");
 const { logActivity } = require("../utils/audit");
+const { notifyAdmins } = require("../utils/notifications");
 
 const FIXED_COMMISSION = 35;
 
@@ -114,6 +115,7 @@ router.post("/referrals", (req, res) => {
     const referralId = Number(result.lastInsertRowid);
     recordReferralEvent(referralId, "submitted", "Referral submitted by agent.", req.user.id);
     logActivity(null, req.user.id, "Referral submitted", `Referral #${referralId} submitted.`);
+    notifyAdmins({ actorId: req.user.id, type: "referral_submitted", title: "New agent referral", message: `${customerName} was referred by an agent.`, targetPage: "referrals", targetId: referralId });
     return referralId;
   });
 

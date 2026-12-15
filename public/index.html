@@ -1,146 +1,86 @@
-
 <!DOCTYPE html>
 <html lang="en">
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1">
-
     <meta name="theme-color" content="#0B1F3A">
     <meta name="color-scheme" content="light">
     <meta name="description" content="ZafariFlow — the ZafariTech order and project operations workspace.">
-
     <title>ZafariFlow | ZafariTech</title>
-
-    <!-- Favicon -->
     <link rel="icon" type="image/png" href="/assets/icons/favicon.png">
     <link rel="apple-touch-icon" href="/assets/icons/apple-touch-icon.png">
-
-    <!-- Main stylesheet -->
     <link rel="stylesheet" href="/styles.css">
 </head>
-
 <body>
-
-    <!-- LOGIN VIEW -->
     <div id="loginView" class="login-wrap">
-
         <form id="loginForm" class="login-card" method="POST" action="/api/auth/login">
-        <img
-                class="login-logo"
-                src="/assets/images/zafaritech-logo.png"
-                alt="ZafariTech logo"
-            >
-
+            <img class="login-logo" src="/assets/images/zafaritech-logo.png" alt="ZafariTech logo">
             <p class="eyebrow">ZAFARITECH INTERNAL PLATFORM</p>
-
             <h1>Welcome to ZafariFlow</h1>
-
-            <p class="muted">
-                Manage orders. Coordinate projects. Deliver with confidence.
-            </p>
-
-            <label for="email">
-                Email
-                <input
-                    id="email"
-                    name="email"
-                    type="email"
-                    placeholder="Enter your email"
-                    required
-                    autocomplete="username"
-                >
+            <p class="muted">Manage orders. Coordinate projects. Deliver with confidence.</p>
+            <label for="email">Email
+                <input id="email" name="email" type="email" placeholder="Enter your email" required autocomplete="username">
             </label>
-
-            <label for="password">
-                Password
-                <input
-                    id="password"
-                    name="password"
-                    type="password"
-                    placeholder="Enter your password"
-                    required
-                    autocomplete="current-password"
-                >
+            <label for="password">Password
+                <input id="password" name="password" type="password" placeholder="Enter your password" required autocomplete="current-password">
             </label>
-
-            <button type="submit" class="primary full">
-                Sign in
-            </button>
-
+            <button type="submit" class="primary full">Sign in</button>
             <p id="loginError" class="error" role="alert"></p>
-
         </form>
     </div>
 
-
-    <!-- MAIN APPLICATION -->
     <div id="appView" class="app hidden">
-
-        <!-- SIDEBAR -->
-        <aside class="sidebar">
-
-            <div class="brand">
-
-                <img
-                    src="/assets/images/zafaritech-logo-white.png"
-                    alt="ZafariTech logo"
-                >
-
-                <div>
+        <header class="app-header">
+            <a class="brand" href="#" aria-label="ZafariFlow home" id="brandHome">
+                <img src="/assets/images/zafaritech-logo-white.png" alt="ZafariTech logo">
+                <span class="brand-copy">
                     <b>ZafariFlow</b>
                     <small>JUST NAME IT.</small>
+                </span>
+            </a>
+
+            <button id="mobileMenuBtn" class="mobile-menu-btn" type="button"
+                aria-label="Open navigation" aria-controls="navigation">
+                <span></span><span></span><span></span>
+            </button>
+
+            <nav id="navigation" class="top-navigation" aria-label="Main navigation"></nav>
+
+            <div class="header-actions">
+                <span class="live-pill"><span aria-hidden="true">●</span> Workspace</span>
+                <div class="notification-wrap">
+                    <button id="notificationBell" class="notification-bell" type="button" aria-label="Notifications" aria-expanded="false" aria-controls="notificationPanel">
+                        <span aria-hidden="true">🔔</span>
+                        <span id="notificationBadge" class="notification-badge" hidden>0</span>
+                    </button>
+                    <section id="notificationPanel" class="notification-panel" aria-label="Notifications" hidden>
+                        <div class="notification-panel-head">
+                            <div><strong>Notifications</strong><small id="notificationSummary">Your latest updates</small></div>
+                            <button id="markAllNotificationsRead" type="button" class="notification-mark-all">Mark all read</button>
+                        </div>
+                        <div id="notificationList" class="notification-list"><p class="notification-empty">Loading notifications...</p></div>
+                        <button id="viewAllNotifications" type="button" class="notification-view-all">View all notifications</button>
+                    </section>
                 </div>
-
+                <div id="profile" class="header-profile" aria-label="User profile"></div>
+                <button id="topLogoutBtn" type="button" class="header-logout">Sign out ↗</button>
             </div>
+        </header>
 
-            <!-- Navigation is generated by app.js -->
-            <nav id="navigation"></nav>
+        <button id="navBackdrop" class="nav-backdrop" type="button" aria-label="Close navigation"></button>
 
-            <!-- USER PROFILE AND LOGOUT -->
-            <div class="sidebar-bottom">
-
-                <div id="profile"></div>
-
-                <button id="logoutBtn" type="button" class="ghost">
-                    Sign out ↗
-                </button>
-
-            </div>
-
-        </aside>
-
-
-        <!-- MAIN CONTENT -->
         <main class="main">
-
-            <!-- TOP BAR -->
-            <header class="topbar">
-
+            <header class="page-heading">
                 <div>
                     <p class="eyebrow">ZAFARITECH / WORKSPACE</p>
                     <h1 id="pageTitle">Overview</h1>
                 </div>
-
-                <span class="live-pill">
-                    <span aria-hidden="true">●</span> Workspace
-                </span>
-
             </header>
-
-            <!-- Dynamic page content -->
             <div id="content"></div>
-
         </main>
-
     </div>
 
-
-    <!-- NOTIFICATION TOAST -->
     <div id="toast" class="toast" role="status" aria-live="polite"></div>
-
-
-    <!-- Application JavaScript -->
     <script src="/app.js"></script>
-
 </body>
 </html>

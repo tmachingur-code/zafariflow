@@ -5,3 +5,11 @@ data/*.sqlite-*
 public/uploads/profiles/*
 !public/uploads/profiles/.gitkeep
 .DS_Store
+
+# Local database exports and backups
+data/*.csv
+backups/
+
+# Local development backup files
+*.backup
+*.before-*

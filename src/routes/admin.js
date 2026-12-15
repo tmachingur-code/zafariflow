@@ -2,6 +2,7 @@ const router = require("express").Router();
 const db = require("../db");
 const bcrypt = require("bcryptjs");
 const { logActivity } = require("../utils/audit");
+const { createNotification } = require("../utils/notifications");
 
 router.use("/agents", require("./agent-admin"));
 
@@ -249,6 +250,11 @@ router.post("/orders", (req, res) => {
     "Order created",
     `Order ${code} created${assigned ? ` and assigned to developer #${assigned}` : ""}.`
   );
+  if (assigned) createNotification({
+    userId: assigned, actorId: req.user.id, type: "order_assigned",
+    title: "New project assigned", message: `${code} — ${String(b.project_title).trim()} has been assigned to you.`,
+    targetPage: "my-work", targetId: id
+  });
 
   res.status(201).json(
     db.prepare("SELECT * FROM orders WHERE id = ?").get(id)
@@ -411,6 +417,11 @@ router.patch("/orders/:id", (req, res) => {
         "Developer reassigned",
         `${previous} → ${current}.`
       );
+      if (assigned) createNotification({
+        userId: assigned, actorId: req.user.id, type: "order_assigned",
+        title: "Project assigned to you", message: `${old.order_code} — ${old.project_title} has been assigned to you.`,
+        targetPage: "my-work", targetId: id
+      });
     }
 
     if (nextStatus !== old.status) {
@@ -420,6 +431,11 @@ router.patch("/orders/:id", (req, res) => {
         "Status changed",
         `${old.status} → ${nextStatus}.`
       );
+      if (assigned) createNotification({
+        userId: assigned, actorId: req.user.id, type: "order_status",
+        title: "Project status updated", message: `${old.order_code} is now ${nextStatus.replaceAll("_", " ")}.`,
+        targetPage: "my-work", targetId: id
+      });
     }
 
     // --------------------------------------------------------
@@ -469,6 +485,7 @@ router.patch("/orders/:id", (req, res) => {
                 "A fixed USD $35 commission was re-earned after the order was fully paid.",
                 req.user.id
               );
+              createNotification({ userId: referral.agent_id, actorId: req.user.id, type: "commission_earned", title: "🎉 Your commission is back!", message: `Great news! Your USD $35.00 commission for ${old.order_code} has been re-earned after the customer completed full payment. Well done!`, targetPage: "agent-commissions", targetId: referral.id });
 
             } else if (existing.status === "earned") {
               // Already earned. Do not create a duplicate event.
@@ -499,6 +516,7 @@ router.patch("/orders/:id", (req, res) => {
               "A fixed USD $35 commission was earned after the customer fully paid the order.",
               req.user.id
             );
+            createNotification({ userId: referral.agent_id, actorId: req.user.id, type: "commission_earned", title: "🎉 Congratulations! Commission earned", message: `Well done! You have earned USD $35.00 for your successful referral linked to order ${old.order_code}. The customer has paid in full. Your commission is now awaiting payout.`, targetPage: "agent-commissions", targetId: referral.id });
           }
 
           logActivity(
@@ -522,6 +540,7 @@ router.patch("/orders/:id", (req, res) => {
             "The commission was reversed because the order is no longer fully paid.",
             req.user.id
           );
+          createNotification({ userId: referral.agent_id, actorId: req.user.id, type: "commission_reversed", title: "Commission reversed", message: `Your commission for ${old.order_code} was reversed because the order is no longer fully paid.`, targetPage: "agent-commissions", targetId: referral.id });
 
           logActivity(
             id,
@@ -934,6 +953,11 @@ router.post("/referrals", (req, res) => {
       "Referral added by administrator",
       `Referral #${id} for ${customerName} assigned to agent ${agent.name}.`
     );
+    createNotification({
+      userId: agentId, actorId: req.user.id, type: "referral_submitted",
+      title: "A referral was added to your account", message: `${customerName}'s referral has been assigned to you.`,
+      targetPage: "agent-referrals", targetId: id
+    });
 
     return id;
   });
@@ -967,7 +991,7 @@ router.patch("/referrals/:id/status", (req, res) => {
   }
 
   const referral = db.prepare(`
-    SELECT id, status
+    SELECT id, status, agent_id, customer_name
     FROM referrals
     WHERE id = ?
   `).get(id);
@@ -1021,6 +1045,11 @@ router.patch("/referrals/:id/status", (req, res) => {
       "Referral status updated",
       `Referral #${id}: ${referral.status} → ${status}.`
     );
+    createNotification({
+      userId: referral.agent_id, actorId: req.user.id, type: "referral_status",
+      title: status === "qualified" ? "🎉 Great news! Your referral is qualified" : "Referral status update", message: status === "qualified" ? `Well done! ${referral.customer_name}'s referral has been qualified. Our team will take it forward and keep you updated.` : `${referral.customer_name}'s referral is now ${status}.`,
+      targetPage: "agent-referrals", targetId: id
+    });
   });
 
   updateReferral();
@@ -1163,6 +1192,8 @@ router.post("/referrals/:id/convert", (req, res) => {
       "Referral converted",
       `Referral #${id} converted to order ${code}.`
     );
+    createNotification({ userId: referral.agent_id, actorId: req.user.id, type: "referral_converted", title: "🚀 Well done! Your referral became an order", message: `Your referral for ${referral.customer_name} has been successfully converted into order ${code}. Thank you for helping ZafariTech grow!`, targetPage: "agent-referrals", targetId: id });
+    if (assigned) createNotification({ userId: assigned, actorId: req.user.id, type: "order_assigned", title: "New project assigned", message: `${code} — ${projectTitle} has been assigned to you.`, targetPage: "my-work", targetId: orderId });
 
     return db.prepare(`
       SELECT *
@@ -1241,6 +1272,7 @@ router.post("/commissions/:id/pay", (req, res) => {
       "Fixed USD $35 commission paid to the agent.",
       req.user.id
     );
+    createNotification({ userId: commission.agent_id, actorId: req.user.id, type: "commission_paid", title: "💰 Your commission has been paid!", message: `Congratulations! Your USD $${Number(commission.amount).toFixed(2)} commission has been paid. Thank you for bringing business to ZafariTech — keep up the great work!`, targetPage: "agent-commissions", targetId: commission.referral_id });
 
     logActivity(
       commission.order_id,

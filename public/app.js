@@ -8,7 +8,7 @@
    ============================================================ */
 
 
-/* ============================================================
+/* ==========m==================================================
    01. APPLICATION CONFIGURATION
    ============================================================ */
 
@@ -34,7 +34,8 @@ const CONFIG = {
         adminCommissions: "/api/admin/commissions",
         agentDashboard: "/api/agent/dashboard",
         agentReferrals: "/api/agent/referrals",
-        agentCommissions: "/api/agent/commissions"
+        agentCommissions: "/api/agent/commissions",
+        notifications: "/api/notifications"
     },
 
     statuses: [
@@ -72,6 +73,9 @@ const state = {
     csrfToken: null,
     activePage: "dashboard",
     dashboardTimer: null,
+    notificationTimer: null,
+    notifications: [],
+    notificationUnread: 0,
     toastTimer: null,
     currentModal: null,
     dashboardLoading: false,
@@ -225,6 +229,7 @@ async function api(url, options = {}) {
 
     if (response.status === 401 && state.currentUser) {
         stopDashboardRefresh();
+        stopNotificationRefresh();
 
         state.currentUser = null;
         state.csrfToken = null;
@@ -241,6 +246,157 @@ async function api(url, options = {}) {
     return data;
 }
 
+
+/* ============================================================
+   05A. PERSISTENT NOTIFICATIONS
+   ============================================================ */
+
+function relativeNotificationTime(value) {
+    const date = new Date(`${String(value).replace(" ", "T")}Z`);
+    if (Number.isNaN(date.getTime())) return value || "";
+    const seconds = Math.max(0, Math.floor((Date.now() - date.getTime()) / 1000));
+    if (seconds < 60) return "Just now";
+    if (seconds < 3600) return `${Math.floor(seconds / 60)}m ago`;
+    if (seconds < 86400) return `${Math.floor(seconds / 3600)}h ago`;
+    if (seconds < 604800) return `${Math.floor(seconds / 86400)}d ago`;
+    return date.toLocaleDateString();
+}
+
+function notificationIcon(type) {
+    if (type.includes("commission")) return "$";
+    if (type.includes("referral")) return "↗";
+    if (type.includes("developer")) return "✦";
+    return "▤";
+}
+
+function renderNotificationItems(items, compact = false) {
+    if (!items.length) return `<div class="notification-empty"><span>✓</span><strong>You're all caught up</strong><small>New updates will appear here.</small></div>`;
+    return items.map(item => `
+        <button type="button" class="notification-item ${item.is_read ? "" : "unread"}" data-notification-id="${Number(item.id)}" data-notification-page="${escapeHTML(item.target_page || "notifications")}" aria-label="${escapeHTML(item.title)}. ${escapeHTML(item.message)}">
+            <span class="notification-item-icon">${notificationIcon(String(item.type || ""))}</span>
+            <span class="notification-item-copy"><strong>${escapeHTML(item.title)}</strong><span>${escapeHTML(item.message)}</span><small>${escapeHTML(relativeNotificationTime(item.created_at))}</small></span>
+            ${item.is_read ? "" : `<span class="notification-unread-dot" aria-label="Unread"></span>`}
+        </button>
+    `).join("");
+}
+
+async function refreshNotifications() {
+    if (!state.currentUser) return;
+    try {
+        const data = await api(`${CONFIG.endpoints.notifications}?limit=30`);
+        state.notifications = data.notifications || [];
+        state.notificationUnread = Number(data.unreadCount || 0);
+        const badge = $("#notificationBadge");
+        if (badge) {
+            badge.textContent = state.notificationUnread > 99 ? "99+" : String(state.notificationUnread);
+            badge.hidden = state.notificationUnread === 0;
+        }
+        const list = $("#notificationList");
+        if (list) list.innerHTML = renderNotificationItems(state.notifications.slice(0, 8), true);
+        const summary = $("#notificationSummary");
+        if (summary) summary.textContent = state.notificationUnread ? `${state.notificationUnread} unread` : "You're up to date";
+        if (state.activePage === "notifications") renderNotificationsPageContent();
+    } catch (error) {
+        console.error("Unable to refresh notifications:", error);
+    }
+}
+
+async function openNotification(itemId, targetPage) {
+    try {
+        await api(`${CONFIG.endpoints.notifications}/${itemId}/read`, { method: "PATCH", body: JSON.stringify({}) });
+        await refreshNotifications();
+        $("#notificationPanel")?.setAttribute("hidden", "");
+        $("#notificationBell")?.setAttribute("aria-expanded", "false");
+        const roleFallback = state.currentUser.role === "admin" ? "dashboard" : state.currentUser.role === "agent" ? "agent-dashboard" : "my-work";
+        const allowed = {
+            admin: ["dashboard", "orders", "referrals", "commissions", "notifications"],
+            agent: ["agent-dashboard", "agent-referrals", "agent-commissions", "notifications"],
+            developer: ["my-work", "notifications"]
+        }[state.currentUser.role] || [];
+        await loadPage(allowed.includes(targetPage) ? targetPage : roleFallback);
+    } catch (error) {
+        showToast(error.message, "error");
+    }
+}
+
+function bindNotificationCenter() {
+    const bell = $("#notificationBell");
+    const panel = $("#notificationPanel");
+    if (!bell || !panel || bell.dataset.bound) return;
+    bell.addEventListener("click", async event => {
+        event.stopPropagation();
+        const opening = panel.hidden;
+        panel.hidden = !opening;
+        bell.setAttribute("aria-expanded", String(opening));
+        if (opening) await refreshNotifications();
+    });
+    panel.addEventListener("click", event => event.stopPropagation());
+    $("#notificationList")?.addEventListener("click", event => {
+        const button = event.target.closest("[data-notification-id]");
+        if (button) openNotification(Number(button.dataset.notificationId), button.dataset.notificationPage);
+    });
+    $("#markAllNotificationsRead")?.addEventListener("click", async () => {
+        try {
+            await api(`${CONFIG.endpoints.notifications}/read-all`, { method: "PATCH", body: JSON.stringify({}) });
+            await refreshNotifications();
+        } catch (error) { showToast(error.message, "error"); }
+    });
+    $("#viewAllNotifications")?.addEventListener("click", () => {
+        panel.hidden = true;
+        bell.setAttribute("aria-expanded", "false");
+        loadPage("notifications");
+    });
+    document.addEventListener("click", event => {
+        if (!event.target.closest(".notification-wrap")) {
+            panel.hidden = true;
+            bell.setAttribute("aria-expanded", "false");
+        }
+    });
+    document.addEventListener("keydown", event => {
+        if (event.key === "Escape") {
+            panel.hidden = true;
+            bell.setAttribute("aria-expanded", "false");
+        }
+    });
+    bell.dataset.bound = "true";
+}
+
+async function notificationsPage() {
+    const data = await api(`${CONFIG.endpoints.notifications}?limit=100`);
+    state.notifications = data.notifications || [];
+    state.notificationUnread = Number(data.unreadCount || 0);
+    renderNotificationsPageContent();
+}
+
+function renderNotificationsPageContent() {
+    const content = $("#content");
+    if (!content || state.activePage !== "notifications") return;
+    content.innerHTML = `
+        <section class="panel notifications-page">
+            <div class="notifications-page-heading"><div><h2>All notifications</h2><p>Updates about your work, referrals and commissions.</p></div><button id="notificationsPageReadAll" class="secondary" type="button" ${state.notificationUnread ? "" : "disabled"}>Mark all as read</button></div>
+            <div class="notifications-page-list">${renderNotificationItems(state.notifications)}</div>
+        </section>`;
+    $("#notificationsPageReadAll")?.addEventListener("click", async () => {
+        try {
+            await api(`${CONFIG.endpoints.notifications}/read-all`, { method: "PATCH", body: JSON.stringify({}) });
+            await refreshNotifications();
+        } catch (error) { showToast(error.message, "error"); }
+    });
+    $$(".notifications-page-list [data-notification-id]").forEach(button => button.addEventListener("click", () => openNotification(Number(button.dataset.notificationId), button.dataset.notificationPage)));
+}
+
+function startNotificationRefresh() {
+    stopNotificationRefresh();
+    refreshNotifications();
+    state.notificationTimer = setInterval(() => {
+        if (!document.hidden) refreshNotifications();
+    }, 30000);
+}
+
+function stopNotificationRefresh() {
+    if (state.notificationTimer) clearInterval(state.notificationTimer);
+    state.notificationTimer = null;
+}
 
 /* ============================================================
    06. BRANDING AND AUTHENTICATION
@@ -267,6 +423,9 @@ function showApplication() {
 
     renderUserProfile();
     renderNavigation();
+    bindTopNavigation();
+    bindNotificationCenter();
+    startNotificationRefresh();
 
     const landingPage = state.currentUser.role === "admin"
         ? "dashboard"
@@ -334,6 +493,7 @@ async function handleLogin(event) {
 
 async function handleLogout() {
     stopDashboardRefresh();
+    stopNotificationRefresh();
 
     try {
         await api(CONFIG.endpoints.logout, {
@@ -357,39 +517,40 @@ async function handleLogout() {
 
 const NAVIGATION = {
     admin: [
+        { id: "dashboard", label: "Overview", icon: "⌂" },
         {
-            id: "dashboard",
-            label: "Overview",
-            icon: "⌂"
-        },
-        {
-            id: "orders",
             label: "Orders",
-            icon: "▤"
+            icon: "▤",
+            children: [
+                { id: "orders", label: "All Orders" },
+                { id: "archived", label: "Archive" }
+            ]
         },
         {
-            id: "developers",
-            label: "Developers",
-            icon: "♙"
+            label: "Team",
+            icon: "♙",
+            children: [
+                { id: "developers", label: "Developers" },
+                { id: "agents", label: "Agents" }
+            ]
         },
         {
-            id: "activity",
-            label: "Activity Log",
-            icon: "◷"
+            label: "Referrals",
+            icon: "↗",
+            children: [
+                { id: "referrals", label: "All Referrals" },
+                { id: "commissions", label: "Commissions" }
+            ]
         },
-        { id: "archived", label: "Archive", icon: "▣" },
-        { id: "agents", label: "Agents", icon: "♙" },
-        { id: "referrals", label: "Referrals", icon: "↗" },
-        { id: "commissions", label: "Commissions", icon: "$" }
+        { id: "activity", label: "Activity", icon: "◷" }
     ],
-
     developer: [
-        { id: "my-work", label: "My Projects", icon: "▣" },
+        { id: "my-work", label: "My Projects", icon: "▣" }
     ],
     agent: [
         { id: "agent-dashboard", label: "Overview", icon: "⌂" },
-        { id: "agent-referrals", label: "My Referrals", icon: "♙" },
-        { id: "agent-commissions", label: "My Commissions", icon: "$" },
+        { id: "agent-referrals", label: "My Referrals", icon: "↗" },
+        { id: "agent-commissions", label: "Commissions", icon: "$" }
     ]
 };
 
@@ -406,46 +567,145 @@ const PAGE_TITLES = {
     commissions: "Commissions",
     "agent-dashboard": "Agent Overview",
     "agent-referrals": "My Referrals",
-    "agent-commissions": "My Commissions"
+    "agent-commissions": "My Commissions",
+    notifications: "Notifications"
 };
 
 function renderNavigation() {
     const navigation = $("#navigation");
-
     if (!navigation || !state.currentUser) return;
 
     const items = NAVIGATION[state.currentUser.role] || [];
+    const isActive = item => item.id === state.activePage ||
+        (item.children || []).some(child => child.id === state.activePage);
 
-    navigation.innerHTML = items.map(item => `
-        <button
-            class="nav-btn ${state.activePage === item.id ? "active" : ""}"
-            data-page="${item.id}"
-            data-icon="${item.icon}"
-            type="button"
-        >
-            <span>${item.icon} &nbsp; ${item.label}</span>
-        </button>
-    `).join("");
+    navigation.innerHTML = items.map((item, index) => {
+        if (!item.children) {
+            return `
+                <button class="nav-btn topnav-link ${state.activePage === item.id ? "active" : ""}"
+                    data-page="${item.id}" type="button">
+                    <span class="nav-icon" aria-hidden="true">${item.icon}</span>
+                    <span class="nav-label">${item.label}</span>
+                </button>`;
+        }
 
-    if (state.currentUser) {
-    navigation.innerHTML += `
-        <button
-            class="nav-btn mobile-logout"
-            id="mobileLogoutBtn"
-            type="button"
-        >
-            <span>↗ &nbsp; Sign out</span>
-        </button>
-    `;
+        const menuId = `nav-submenu-${index}`;
+        return `
+            <div class="nav-dropdown ${isActive(item) ? "has-active" : ""}">
+                <button class="nav-btn topnav-link nav-dropdown-trigger ${isActive(item) ? "active" : ""}"
+                    type="button" aria-expanded="false" aria-controls="${menuId}">
+                    <span class="nav-icon" aria-hidden="true">${item.icon}</span>
+                    <span class="nav-label">${item.label}</span>
+                    <span class="nav-caret" aria-hidden="true">⌄</span>
+                </button>
+                <div class="nav-dropdown-menu" id="${menuId}">
+                    ${item.children.map(child => `
+                        <button class="nav-dropdown-item ${state.activePage === child.id ? "active" : ""}"
+                            data-page="${child.id}" type="button">${child.label}</button>
+                    `).join("")}
+                </div>
+            </div>`;
+    }).join("") + `
+        <button id="mobileLogoutBtn" class="mobile-drawer-logout" type="button">
+            Sign out ↗
+        </button>`;
 
-    $("#mobileLogoutBtn").addEventListener("click", handleLogout);
-}
+    $("#mobileLogoutBtn")?.addEventListener("click", handleLogout);
 
     $$("[data-page]", navigation).forEach(button => {
         button.addEventListener("click", () => {
-            loadPage(button.dataset.page);
+            const page = button.dataset.page;
+            closeNavigationMenus(true);
+            loadPage(page);
         });
     });
+
+    $$(".nav-dropdown-trigger", navigation).forEach(button => {
+        button.addEventListener("click", event => {
+            event.preventDefault();
+            event.stopPropagation();
+
+            const dropdown = button.closest(".nav-dropdown");
+            if (!dropdown) return;
+
+            const willOpen = !dropdown.classList.contains("open");
+
+            // Keep only one submenu open at a time.
+            closeNavigationMenus(false);
+
+            if (willOpen) {
+                dropdown.classList.add("open");
+                button.setAttribute("aria-expanded", "true");
+            }
+        });
+    });
+}
+
+function closeNavigationMenus(closeDrawer = true) {
+    $$(".nav-dropdown.open").forEach(dropdown => {
+        dropdown.classList.remove("open");
+        $(".nav-dropdown-trigger", dropdown)?.setAttribute("aria-expanded", "false");
+    });
+
+    if (closeDrawer) {
+        $("#appView")?.classList.remove("mobile-nav-open");
+        $("#mobileMenuBtn")?.setAttribute("aria-expanded", "false");
+        $("#mobileMenuBtn")?.setAttribute("aria-label", "Open navigation");
+    }
+}
+
+function bindTopNavigation() {
+    const menuButton = $("#mobileMenuBtn");
+
+    if (menuButton && !menuButton.dataset.bound) {
+        menuButton.addEventListener("click", event => {
+            event.stopPropagation();
+            const appView = $("#appView");
+            const isOpen = appView?.classList.toggle("mobile-nav-open") || false;
+
+            menuButton.setAttribute("aria-expanded", String(isOpen));
+            menuButton.setAttribute("aria-label", isOpen ? "Close navigation" : "Open navigation");
+
+            if (!isOpen) closeNavigationMenus(false);
+        });
+        menuButton.dataset.bound = "true";
+    }
+
+    const backdrop = $("#navBackdrop");
+    if (backdrop && !backdrop.dataset.bound) {
+        backdrop.addEventListener("click", () => closeNavigationMenus(true));
+        backdrop.dataset.bound = "true";
+    }
+
+    const logoutButton = $("#topLogoutBtn");
+    if (logoutButton && !logoutButton.dataset.bound) {
+        logoutButton.addEventListener("click", handleLogout);
+        logoutButton.dataset.bound = "true";
+    }
+
+    if (!document.documentElement.dataset.topNavigationBound) {
+        document.addEventListener("click", event => {
+            if (!event.target.closest(".nav-dropdown")) {
+                closeNavigationMenus(false);
+            }
+        });
+
+        document.addEventListener("keydown", event => {
+            if (event.key === "Escape") closeNavigationMenus(true);
+        });
+
+        // Prevent background page scrolling while the mobile drawer is open.
+        document.addEventListener("touchmove", event => {
+            if (
+                $("#appView")?.classList.contains("mobile-nav-open") &&
+                !event.target.closest(".top-navigation")
+            ) {
+                event.preventDefault();
+            }
+        }, { passive: false });
+
+        document.documentElement.dataset.topNavigationBound = "true";
+    }
 }
 
 /* ============================================================
@@ -456,9 +716,9 @@ async function loadPage(page, options = {}) {
     if (!state.currentUser) return;
 
     const role = state.currentUser.role;
-    const adminPages = ["dashboard", "orders", "developers", "activity", "profile", "archived", "agents", "referrals", "commissions"];
-    const developerPages = ["my-work", "profile"];
-    const agentPages = ["agent-dashboard", "agent-referrals", "agent-commissions", "profile"];
+    const adminPages = ["dashboard", "orders", "developers", "activity", "profile", "archived", "agents", "referrals", "commissions", "notifications"];
+    const developerPages = ["my-work", "profile", "notifications"];
+    const agentPages = ["agent-dashboard", "agent-referrals", "agent-commissions", "profile", "notifications"];
 
     if (
         (role === "admin" && !adminPages.includes(page)) ||
@@ -492,6 +752,7 @@ async function loadPage(page, options = {}) {
             case "agent-dashboard": await agentDashboardPage(); break;
             case "agent-referrals": await agentReferralsPage(); break;
             case "agent-commissions": await agentCommissionsPage(); break;
+            case "notifications": await notificationsPage(); break;
             default: throw new Error("The requested page does not exist.");
         }
     } catch (error) {
@@ -522,20 +783,21 @@ function renderError(message) {
    08. REUSABLE UI COMPONENTS
    ============================================================ */
 
-function renderStatCard(label, value, icon, description = "") {
+function renderStatCard(label, value, icon, description = "", variant = "default") {
     return `
-        <article class="stat">
+        <article class="stat stat-${escapeHTML(variant)}">
             <div class="stat-header">
                 <span>${escapeHTML(label)}</span>
-                <span class="stat-icon">${icon}</span>
+                <span class="stat-icon" aria-hidden="true">${icon}</span>
             </div>
 
-            <strong>${Number(value) || 0}</strong>
+            <strong>${escapeHTML(value ?? 0)}</strong>
 
             ${description
                 ? `<small>${escapeHTML(description)}</small>`
                 : ""
             }
+            <span class="stat-action" aria-hidden="true">Workspace metric</span>
         </article>
     `;
 }
@@ -551,9 +813,19 @@ function renderDashboardStat(
     description,
     status
 ) {
+    const variants = {
+        all: "total",
+        developer_all: "total",
+        in_progress: "progress",
+        review: "review",
+        completed: "completed",
+        changes_requested: "attention"
+    };
+    const variant = variants[status] || "default";
+
     return `
         <article
-            class="stat stat-clickable"
+            class="stat stat-clickable stat-${variant}"
             role="button"
             tabindex="0"
             data-dashboard-status="${escapeHTML(status)}"
@@ -561,12 +833,13 @@ function renderDashboardStat(
         >
             <div class="stat-header">
                 <span>${escapeHTML(label)}</span>
-                <span class="stat-icon">${icon}</span>
+                <span class="stat-icon" aria-hidden="true">${icon}</span>
             </div>
 
             <strong>${Number(value) || 0}</strong>
 
             <small>${escapeHTML(description)}</small>
+            <span class="stat-action" aria-hidden="true">View details <span>↗</span></span>
         </article>
     `;
 }
@@ -975,8 +1248,8 @@ async function dashboard() {
                 <tbody>
                     ${developers.map(developer => `
                         <tr>
-                            <td>${escapeHTML(developer.name)}</td>
-                            <td>${escapeHTML(developer.email)}</td>
+                            <td><strong>${escapeHTML(developer.name)}</strong></td>
+                            <td class="email-cell">${escapeHTML(developer.email)}</td>
                             <td>${developer.active_count || 0}</td>
                             <td>
                                 ${developer.active ? "Active" : "Inactive"}
@@ -1179,7 +1452,18 @@ async function orders(filters = {}) {
             );
         });
 
-        $("#orderResults").innerHTML = renderOrderTable(filtered, true);
+        $("#orderResults").innerHTML = filtered.length
+            ? renderOrderTable(filtered, true)
+            : renderEmptyState(
+                status ? `No ${formatTitle(status).toLowerCase()} projects yet` : "No matching orders",
+                status === "completed"
+                    ? "You haven't completed any projects yet. Completed projects will appear here once their status is updated."
+                    : status === "in_progress"
+                        ? "There are currently no projects in progress."
+                        : status === "review"
+                            ? "There are currently no projects awaiting review."
+                            : "No orders match the selected filters."
+            );
         bindOrderButtons($("#orderResults"));
     }
 
@@ -1209,6 +1493,7 @@ async function orders(filters = {}) {
     });
 
     bindOrderButtons();
+    filterOrders();
 }
 
 
@@ -1269,12 +1554,10 @@ async function developers() {
                                     <span class="user-avatar">
                                         ${escapeHTML(getInitials(developer.name))}
                                     </span>
-
                                     <strong>${escapeHTML(developer.name)}</strong>
                                 </div>
                             </td>
-
-                            <td>${escapeHTML(developer.email)}</td>
+                            <td class="email-cell">${escapeHTML(developer.email)}</td>
 
                             <td>
                                 ${developer.active
@@ -1387,7 +1670,8 @@ async function myWork() {
         assigned: rows.filter(o => o.status === "assigned" || o.status === "new").length,
         inProgress: rows.filter(o => o.status === "in_progress").length,
         review: rows.filter(o => o.status === "review").length,
-        changes: rows.filter(o => o.status === "changes_requested").length
+        changes: rows.filter(o => o.status === "changes_requested").length,
+        completed: rows.filter(o => o.status === "completed").length
     };
     const overdue = rows.filter(order => isOverdue(order.deadline, order.status));
     const total = rows.length || 1;
@@ -1412,7 +1696,7 @@ async function myWork() {
                 <h2>Hello, ${escapeHTML(state.currentUser.name.split(" ")[0])}.</h2>
                 <p>Your work, priorities and deadlines — all in one place.</p>
             </div>
-            <div class="welcome-brand"><span class="welcome-monogram">ZF</span></div>
+            <div class="welcome-brand"><img src="/assets/images/zafaritech-logo-white.png" alt="ZafariTech logo"></div>
         </section>
 
         <section class="dashboard-stats developer-stats">
@@ -1456,14 +1740,39 @@ async function myWork() {
         const filtered = status === "developer_all" ? rows : rows.filter(order =>
             status === "assigned" ? ["new","assigned"].includes(order.status) : order.status === status
         );
-        $("#myProjectsHeading").textContent = status === "developer_all" ? "Your assigned projects" : `${formatTitle(status)} projects`;
-        $("#myWorkResults").innerHTML = renderOrderTable(filtered, false);
+        $("#myProjectsHeading").textContent = status === "developer_all" ? "Your assigned projects" : `${formatTitle(status)} projects · ${filtered.length}`;
+        $("#myWorkResults").innerHTML = filtered.length
+            ? renderOrderTable(filtered, false)
+            : renderEmptyState(
+                status === "completed" ? "You haven't completed any projects yet"
+                    : status === "in_progress" ? "You currently have no projects in progress"
+                    : status === "review" ? "You have no projects awaiting review"
+                    : status === "changes_requested" ? "No projects have changes requested"
+                    : status === "assigned" ? "You have no newly assigned projects"
+                    : "You don't have any projects assigned yet",
+                status === "completed" ? "Completed projects will appear here once you finish and submit your work."
+                    : status === "in_progress" ? "Projects you are actively developing will appear here."
+                    : status === "review" ? "Projects submitted for approval will appear here."
+                    : status === "changes_requested" ? "Projects returned for updates will appear here."
+                    : status === "assigned" ? "New projects assigned to you will appear here."
+                    : "When an administrator assigns a project to you, it will appear here."
+            );
         bindOrderButtons($("#myWorkResults"));
+        $("#myProjectsHeading").scrollIntoView({ behavior: "smooth", block: "center" });
     };
     $$("[data-dashboard-status]").forEach(el => {
-        const run = () => filter(el.dataset.dashboardStatus);
+        const run = event => {
+            event?.preventDefault?.();
+            event?.stopPropagation?.();
+            filter(el.dataset.dashboardStatus);
+        };
         el.addEventListener("click", run);
-        el.addEventListener("keydown", e => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); run(); } });
+        el.addEventListener("keydown", e => {
+            if (e.key === "Enter" || e.key === " ") {
+                e.preventDefault();
+                run(e);
+            }
+        });
     });
     $$("[data-mywork-filter]").forEach(el => el.addEventListener("click", () => filter(el.dataset.myworkFilter)));
     $("#resetMyWorkFilter").addEventListener("click", () => filter("developer_all"));
@@ -2308,7 +2617,7 @@ function money(value, currency = "USD") {
 
 function simpleTable(headers, rows, emptyText = "Nothing to display yet.") {
     if (!rows.length) return `<div class="empty-state"><h3>${escapeHTML(emptyText)}</h3></div>`;
-    return `<div class="table-wrap"><table class="data-table"><thead><tr>${headers.map(h => `<th>${escapeHTML(h)}</th>`).join("")}</tr></thead><tbody>${rows.join("")}</tbody></table></div>`;
+    return `<div class="table-panel"><table class="table"><thead><tr>${headers.map(h => `<th>${escapeHTML(h)}</th>`).join("")}</tr></thead><tbody>${rows.join("")}</tbody></table></div>`;
 }
 
 async function agentDashboardPage() {
@@ -2320,13 +2629,13 @@ async function agentDashboardPage() {
         <div class="welcome-content"><span class="eyebrow">ZAFARIFLOW AGENT PORTAL</span>
           <h2>Welcome, ${escapeHTML(state.currentUser.name.split(" ")[0])}.</h2>
           <p>Track your referrals and follow your commission progress.</p>
-        </div><div class="welcome-brand"><span class="welcome-monogram">ZF</span></div>
+        </div><div class="welcome-brand"><img src="/assets/images/zafaritech-logo-white.png" alt="ZafariTech logo"></div>
       </section>
       <section class="dashboard-stats">
-        ${renderStatCard("Total referrals", referral.total || 0, "♙", "Referrals submitted")}
-        ${renderStatCard("Qualified", referral.qualified || 0, "✓", "Under review or qualified")}
-        ${renderStatCard("Earned commission", money(commission.earned), "$", "Ready for payout")}
-        ${renderStatCard("Paid commission", money(commission.paid), "↗", "Commission already paid")}
+        ${renderDashboardStat("Total referrals", referral.total || 0, "♙", "All referrals you've submitted", "agent_referrals_all")}
+        ${renderDashboardStat("Qualified referrals", referral.qualified || 0, "✓", "Referrals approved by the team", "agent_referrals_qualified")}
+        ${renderDashboardStat("Earned commission", money(commission.earned), "$", "Earned after full payment; awaiting payout", "agent_commission_earned")}
+        ${renderDashboardStat("Paid commission", money(commission.paid), "↗", "Commission already paid to you", "agent_commission_paid")}
       </section>
       <section class="panel">
         <div class="section-head"><div><h2>Your referral details</h2><p class="muted">Share your referral code with your network.</p></div></div>
@@ -2341,7 +2650,78 @@ async function agentDashboardPage() {
         The commission is recorded only after the customer pays the full
         order amount. Partial payments and deposits do not qualify.
         </p>
-      </section>`;
+      </section>
+      <section class="panel" id="agentDashboardDetails" hidden></section>`;
+    $$("[data-dashboard-status^='agent_']").forEach(card => {
+      const openDetails = async () => {
+        const detail = $("#agentDashboardDetails");
+        const key = card.dataset.dashboardStatus;
+        detail.hidden = false;
+        if (key.startsWith("agent_referrals")) {
+          const rows = await api(CONFIG.endpoints.agentReferrals);
+          const filtered = key.endsWith("qualified") ? rows.filter(r => r.status === "qualified") : rows;
+          const title = key.endsWith("qualified") ? "Qualified referrals" : "Your referrals";
+          const body = filtered.length ? simpleTable(
+            ["Customer", "Requirement", "Status", "Order", "Submitted"],
+            filtered.map(r => `<tr><td class="person-cell"><strong>${escapeHTML(r.customer_name)}</strong><small>${escapeHTML(r.customer_email || r.customer_phone || "")}</small></td><td>${escapeHTML(r.business_need)}</td><td>${renderStatusBadge(r.status)}</td><td>${escapeHTML(r.order_code || "—")}</td><td>${escapeHTML(formatDateTime(r.created_at))}</td></tr>`),
+            "No matching referrals."
+          ) : renderEmptyState(key.endsWith("qualified") ? "No qualified referrals yet" : "You haven't submitted any referrals yet", key.endsWith("qualified") ? "Once an administrator qualifies one of your referrals, it will appear here." : "Submit a referral to start tracking its progress.");
+          detail.innerHTML = `<h2>${title}</h2>${body}`;
+        } else {
+          const rows = await api(CONFIG.endpoints.agentCommissions);
+          const paidRows = key.endsWith("paid");
+          const filtered = rows.filter(r => r.status === (paidRows ? "paid" : "earned"));
+          const title = paidRows ? "Paid commissions" : "Earned commissions · Awaiting payout";
+          const body = filtered.length ? simpleTable(["Order", "Customer", "Commission", "Status", "Earned", "Paid"], filtered.map(r => `<tr><td>${escapeHTML(r.order_code)}</td><td>${escapeHTML(r.customer_name)}</td><td>${money(r.amount,r.currency)}</td><td>${renderStatusBadge(r.status)}</td><td>${formatDate(r.earned_at)}</td><td>${r.paid_at ? formatDate(r.paid_at) : "—"}</td></tr>`), "No matching commissions.") : renderEmptyState(paidRows ? "No commissions have been paid yet" : "No commissions awaiting payout", paidRows ? "When an administrator records a payout, it will appear here." : "You earn USD $35 when a referred customer pays their order in full.");
+          detail.innerHTML = `<h2>${title}</h2>${body}`;
+        }
+        detail.scrollIntoView({behavior:"smooth", block:"start"});
+      };
+      card.addEventListener("click", openDetails);
+      card.addEventListener("keydown", e => { if(e.key==="Enter" || e.key===" "){e.preventDefault();openDetails();} });
+    });
+}
+
+function agentReferralModal() {
+    const wrapper = createModal(`
+        <div class="modal-head">
+            <div>
+                <span class="eyebrow">REFERRAL SUBMISSION</span>
+                <h2>Submit a referral</h2>
+                <p class="muted">Only you and administrators can view this referral.</p>
+            </div>
+            <button class="secondary" type="button" data-close aria-label="Close">✕</button>
+        </div>
+        <form id="agentReferralForm" class="form-grid">
+            <label>Customer name<input name="customer_name" maxlength="120" required></label>
+            <label>Customer email (optional)<input name="customer_email" type="email" maxlength="254"></label>
+            <label>Customer phone (optional)<input name="customer_phone" maxlength="40"></label>
+            <label class="full-span">What does the customer need?<textarea name="business_need" maxlength="2000" required></textarea></label>
+            <div class="modal-actions full-span">
+                <button class="secondary" type="button" data-close>Cancel</button>
+                <button class="primary" type="submit">Submit referral</button>
+            </div>
+        </form>
+    `);
+    $("#agentReferralForm", wrapper).addEventListener("submit", async event => {
+        event.preventDefault();
+        const form = event.currentTarget;
+        const button = $("button[type='submit']", form);
+        setButtonLoading(button, true, "Submitting...");
+        try {
+            await api(CONFIG.endpoints.agentReferrals, {
+                method: "POST",
+                body: JSON.stringify(Object.fromEntries(new FormData(form)))
+            });
+            closeModal();
+            showToast("Great work! Your referral has been submitted successfully.");
+            await agentReferralsPage();
+        } catch (error) {
+            showToast(error.message, "error");
+        } finally {
+            if (button.isConnected) setButtonLoading(button, false);
+        }
+    });
 }
 
 async function agentReferralsPage() {
@@ -2349,7 +2729,7 @@ async function agentReferralsPage() {
 
     const tableRows = rows.map(r => `
       <tr>
-        <td><strong>${escapeHTML(r.customer_name)}</strong><small>${escapeHTML(r.customer_email || r.customer_phone || "")}</small></td>
+        <td class="person-cell"><strong>${escapeHTML(r.customer_name)}</strong><small>${escapeHTML(r.customer_email || r.customer_phone || "")}</small></td>
         <td>${escapeHTML(r.business_need)}</td>
         <td><span class="badge ${escapeHTML(r.status)}">${escapeHTML(formatTitle(r.status))}</span></td>
         <td>${escapeHTML(r.order_code || "—")}</td>
@@ -2362,32 +2742,18 @@ async function agentReferralsPage() {
     `);
 
     $("#content").innerHTML = `
-      <section class="panel">
-        <div class="section-head"><div><h2>Submit a referral</h2><p class="muted">Only you and administrators can view this referral.</p></div></div>
-        <form id="agentReferralForm" class="form-grid">
-          <label>Customer name<input name="customer_name" maxlength="120" required></label>
-          <label>Customer email (optional)<input name="customer_email" type="email" maxlength="254"></label>
-          <label>Customer phone (optional)<input name="customer_phone" maxlength="40"></label>
-          <label class="full-span">What does the customer need?<textarea name="business_need" maxlength="2000" required></textarea></label>
-          <div class="full-span"><button class="primary" type="submit">Submit referral</button></div>
-        </form>
-      </section>
-      <section class="panel"><div class="section-head"><div><h2>My referrals</h2><p class="muted">${rows.length} referral(s)</p></div></div>
+      <div class="agent-referrals-layout">
+      <section class="panel agent-referral-list-panel">
+        <div class="section-head">
+          <div><h2>My referrals</h2><p class="muted">Track the status and progress of customers you've referred.</p></div>
+          <button class="primary" id="openAgentReferralModal" type="button">+ Submit a referral</button>
+        </div>
+        <div class="referral-count">${rows.length} ${rows.length === 1 ? "referral" : "referrals"}</div>
         ${simpleTable(["Customer","Requirement","Status","Order","Submitted","Timeline"], tableRows, "You have not submitted any referrals yet.")}
-      </section>`;
+      </section>
+      </div>`;
 
-    $("#agentReferralForm")?.addEventListener("submit", async event => {
-      event.preventDefault();
-      const form = event.currentTarget;
-      const button = $("button[type='submit']", form);
-      setButtonLoading(button, true, "Submitting...");
-      try {
-        await api(CONFIG.endpoints.agentReferrals, { method:"POST", body:JSON.stringify(Object.fromEntries(new FormData(form))) });
-        showToast("Referral submitted successfully.");
-        await agentReferralsPage();
-      } catch (error) { showToast(error.message, "error"); }
-      finally { setButtonLoading(button, false); }
-    });
+    $("#openAgentReferralModal")?.addEventListener("click", () => agentReferralModal());
 
     $$("[data-agent-referral-timeline]").forEach(button => {
       button.addEventListener("click", async () => {
@@ -2416,11 +2782,58 @@ async function agentCommissionsPage() {
     const paid = rows.filter(r => r.status === "paid").reduce((s,r) => s + Number(r.amount),0);
     const tableRows = rows.map(r => `<tr><td>${escapeHTML(r.order_code)}</td><td>${escapeHTML(r.customer_name)}</td><td>${money(r.amount,r.currency)}</td><td><span class="badge ${escapeHTML(r.status)}">${escapeHTML(formatTitle(r.status))}</span></td><td>${formatDate(r.earned_at)}</td><td>${r.paid_at ? formatDate(r.paid_at) : "—"}</td></tr>`);
     $("#content").innerHTML = `<section class="dashboard-stats">
-      ${renderStatCard("Earned",money(earned),"$","Awaiting payout")}
-      ${renderStatCard("Paid",money(paid),"✓","Already paid")}
+      ${renderStatCard("Earned · awaiting payout",money(earned),"$","You have earned this amount; payment is still due.")}
+      ${renderStatCard("Paid",money(paid),"✓","This amount has been paid to you.")}
     </section><section class="panel"><h2>Commission history</h2>
       ${simpleTable(["Order","Customer","Commission","Status","Earned","Paid"],tableRows,"No commissions have been recorded yet.")}
     </section>`;
+}
+
+function agentModal() {
+    const wrapper = createModal(`
+        <div class="modal-head">
+            <div>
+                <span class="eyebrow">TEAM MANAGEMENT</span>
+                <h2>Add agent</h2>
+            </div>
+            <button class="secondary" type="button" data-close>✕</button>
+        </div>
+        <form id="agentForm">
+            <label>Full name
+                <input name="name" maxlength="100" required>
+            </label>
+            <label>Email address
+                <input name="email" type="email" maxlength="254" required>
+            </label>
+            <label>Temporary password
+                <input name="password" type="password" minlength="12" autocomplete="new-password" required>
+            </label>
+            <p class="muted">Agents earn a fixed USD $35 commission for each successful referral after the customer pays in full. Share temporary credentials securely.</p>
+            <div class="modal-actions">
+                <button class="secondary" type="button" data-close>Cancel</button>
+                <button class="primary" type="submit">Create account</button>
+            </div>
+        </form>
+    `);
+    $("#agentForm", wrapper).addEventListener("submit", async event => {
+        event.preventDefault();
+        const form = event.currentTarget;
+        const button = $("button[type='submit']", form);
+        setButtonLoading(button, true, "Creating account...");
+        try {
+            const result = await api(CONFIG.endpoints.agents, {
+                method: "POST",
+                body: JSON.stringify(Object.fromEntries(new FormData(form)))
+            });
+            closeModal();
+            showToast(`Agent created successfully. Referral code: ${result.referral_code}`);
+            await adminAgentsPage();
+        } catch (error) {
+            showToast(error.message, "error");
+        } finally {
+            if (button.isConnected) setButtonLoading(button, false);
+        }
+    });
 }
 
 async function adminAgentsPage() {
@@ -2428,7 +2841,7 @@ async function adminAgentsPage() {
 
     const tableRows = rows.map(a => `
       <tr>
-        <td>
+        <td class="person-cell">
           <strong>${escapeHTML(a.name)}</strong>
           <small>${escapeHTML(a.email)}</small>
         </td>
@@ -2449,48 +2862,13 @@ async function adminAgentsPage() {
     `);
 
     $("#content").innerHTML = `
+      ${renderSectionHeading(
+        "Agent accounts",
+        "Manage referral partners and their accounts",
+        '<button class="primary" id="addAgentButton" type="button">+ Add agent</button>'
+      )}
       <section class="panel">
-        <h2>Create agent account</h2>
-        <p class="muted">
-          Only administrators can register agents.
-          Agents earn a fixed USD $35 for every successful referral
-          after the customer pays the full order amount.
-        </p>
-
-        <form id="createAgentForm" class="form-grid">
-          <label>
-            Full name
-            <input name="name" maxlength="100" required>
-          </label>
-
-          <label>
-            Email
-            <input name="email" type="email" required>
-          </label>
-
-          <label>
-            Temporary password
-            <input
-              name="password"
-              type="password"
-              minlength="12"
-              autocomplete="new-password"
-              required
-            >
-          </label>
-
-          <div class="full-span">
-            <p><strong>Fixed commission: USD $35 per successful referral</strong></p>
-          </div>
-
-          <div class="full-span">
-            <button class="primary" type="submit">Create agent</button>
-          </div>
-        </form>
-      </section>
-
-      <section class="panel">
-        <h2>Agent accounts</h2>
+        <p class="muted">Agents earn a fixed USD $35 commission for each successful referral after the customer pays the full order amount.</p>
         ${simpleTable(
           ["Agent", "Referral code", "Fixed commission", "Referrals", "Status", "Action"],
           tableRows,
@@ -2499,31 +2877,7 @@ async function adminAgentsPage() {
       </section>
     `;
 
-    $("#createAgentForm")?.addEventListener("submit", async event => {
-      event.preventDefault();
-
-      const form = event.currentTarget;
-      const button = $("button[type='submit']", form);
-
-      setButtonLoading(button, true, "Creating...");
-
-      try {
-        const result = await api(CONFIG.endpoints.agents, {
-          method: "POST",
-          body: JSON.stringify(
-            Object.fromEntries(new FormData(form))
-          )
-        });
-
-        showToast(`Agent created. Referral code: ${result.referral_code}`);
-        await adminAgentsPage();
-
-      } catch (error) {
-        showToast(error.message, "error");
-      } finally {
-        setButtonLoading(button, false);
-      }
-    });
+    $("#addAgentButton")?.addEventListener("click", agentModal);
 
     $$("[data-agent-toggle]").forEach(button => {
       button.addEventListener("click", async () => {
@@ -2572,6 +2926,55 @@ function renderReferralTimeline(events) {
     `;
 }
 
+function adminReferralModal(activeAgents) {
+    const agentOptions = activeAgents.map(agent => `
+        <option value="${escapeHTML(agent.id)}">${escapeHTML(agent.name)} (${escapeHTML(agent.referral_code)})</option>
+    `).join("");
+    const wrapper = createModal(`
+        <div class="modal-head">
+            <div>
+                <span class="eyebrow">REFERRAL MANAGEMENT</span>
+                <h2>Add a referral</h2>
+                <p class="muted">Register a customer on behalf of the agent who referred them.</p>
+            </div>
+            <button class="secondary" type="button" data-close aria-label="Close">✕</button>
+        </div>
+        <form id="adminReferralForm" class="form-grid">
+            <label>Referred by
+                <select name="agent_id" required>
+                    <option value="">Select an active agent</option>${agentOptions}
+                </select>
+            </label>
+            <label>Customer name<input name="customer_name" maxlength="120" required></label>
+            <label>Customer email (optional)<input name="customer_email" type="email" maxlength="254"></label>
+            <label>Customer phone (optional)<input name="customer_phone" maxlength="40"></label>
+            <label class="full-span">Customer requirement<textarea name="business_need" rows="4" maxlength="2000" required></textarea></label>
+            <div class="modal-actions full-span">
+                <button class="secondary" type="button" data-close>Cancel</button>
+                <button class="primary" type="submit">Add referral</button>
+            </div>
+        </form>
+    `);
+    $("#adminReferralForm", wrapper).addEventListener("submit", async event => {
+        event.preventDefault();
+        const form = event.currentTarget;
+        const button = $("button[type='submit']", form);
+        const payload = Object.fromEntries(new FormData(form));
+        payload.agent_id = Number(payload.agent_id);
+        setButtonLoading(button, true, "Adding referral...");
+        try {
+            await api(CONFIG.endpoints.adminReferrals, { method: "POST", body: JSON.stringify(payload) });
+            closeModal();
+            showToast("Referral added successfully.");
+            await adminReferralsPage();
+        } catch (error) {
+            showToast(error.message, "error");
+        } finally {
+            if (button.isConnected) setButtonLoading(button, false);
+        }
+    });
+}
+
 async function adminReferralsPage() {
     const [rows, agentRows] = await Promise.all([
         api(CONFIG.endpoints.adminReferrals),
@@ -2587,11 +2990,11 @@ async function adminReferralsPage() {
 
     const tableRows = rows.map(referral => `
         <tr>
-            <td>
+            <td class="person-cell">
                 <strong>${escapeHTML(referral.customer_name)}</strong>
                 <small>${escapeHTML(referral.customer_email || referral.customer_phone || "")}</small>
             </td>
-            <td>${escapeHTML(referral.agent_name || "—")}</td>
+            <td class="person-cell"><strong>${escapeHTML(referral.agent_name || "—")}</strong><small>${escapeHTML(referral.agent_email || "")}</small></td>
             <td>${escapeHTML(referral.business_need)}</td>
             <td><span class="badge ${escapeHTML(referral.status)}">${escapeHTML(formatTitle(referral.status))}</span></td>
             <td>${escapeHTML(referral.order_code || "—")}</td>
@@ -2603,7 +3006,16 @@ async function adminReferralsPage() {
                     <button class="secondary" type="button" data-ref-status="${escapeHTML(referral.id)}" data-status="rejected">Reject</button>
                 ` : ""}
                 ${["submitted", "qualified"].includes(referral.status) ? `
-                    <button class="primary" type="button" data-ref-convert="${escapeHTML(referral.id)}">Convert</button>
+                    <button
+                        class="primary"
+                        type="button"
+                        data-ref-convert="${escapeHTML(referral.id)}"
+                        data-customer="${escapeHTML(referral.customer_name)}"
+                        data-email="${escapeHTML(referral.customer_email || "")}"
+                        data-phone="${escapeHTML(referral.customer_phone || "")}"
+                        data-agent="${escapeHTML(referral.agent_name || "—")}"
+                        data-requirement="${escapeHTML(referral.business_need || "")}"
+                    >Convert</button>
                 ` : ""}
             </td>
         </tr>
@@ -2616,33 +3028,12 @@ async function adminReferralsPage() {
         <section class="panel">
             <div class="section-head">
                 <div>
-                    <h2>Add a referral</h2>
-                    <p class="muted">Register a customer on behalf of the agent who referred them. The submission date is recorded automatically.</p>
+                    <h2>Referral management</h2>
+                    <p class="muted">Register a customer on behalf of an active agent.</p>
                 </div>
+                <button class="primary" id="openAdminReferralModal" type="button" ${activeAgents.length ? "" : "disabled"}>+ Add referral</button>
             </div>
-            ${activeAgents.length ? `
-                <form id="adminReferralForm" class="form-grid">
-                    <label>Referred by
-                        <select name="agent_id" required>
-                            <option value="">Select an active agent</option>
-                            ${agentOptions}
-                        </select>
-                    </label>
-                    <label>Customer name
-                        <input name="customer_name" maxlength="120" required>
-                    </label>
-                    <label>Customer email (optional)
-                        <input name="customer_email" type="email" maxlength="254">
-                    </label>
-                    <label>Customer phone (optional)
-                        <input name="customer_phone" maxlength="40">
-                    </label>
-                    <label class="full-span">Customer requirement
-                        <textarea name="business_need" rows="4" maxlength="2000" required></textarea>
-                    </label>
-                    <div class="full-span"><button class="primary" type="submit">Add referral</button></div>
-                </form>
-            ` : `<div class="empty-state"><h3>No active agents available</h3><p>Create or activate an agent account before adding a referral.</p></div>`}
+            ${!activeAgents.length ? `<div class="empty-state"><h3>No active agents available</h3><p>Create or activate an agent account before adding a referral.</p></div>` : ""}
         </section>
 
         <section class="panel">
@@ -2658,23 +3049,7 @@ async function adminReferralsPage() {
         </section>
     `;
 
-    $("#adminReferralForm")?.addEventListener("submit", async event => {
-        event.preventDefault();
-        const form = event.currentTarget;
-        const button = $("button[type='submit']", form);
-        const payload = Object.fromEntries(new FormData(form));
-        payload.agent_id = Number(payload.agent_id);
-        setButtonLoading(button, true, "Adding referral...");
-        try {
-            await api(CONFIG.endpoints.adminReferrals, { method: "POST", body: JSON.stringify(payload) });
-            showToast("Referral added successfully.");
-            await adminReferralsPage();
-        } catch (error) {
-            showToast(error.message, "error");
-        } finally {
-            setButtonLoading(button, false);
-        }
-    });
+    $("#openAdminReferralModal")?.addEventListener("click", () => adminReferralModal(activeAgents));
 
     $$("[data-admin-referral-timeline]").forEach(button => {
         button.addEventListener("click", async () => {
@@ -2712,38 +3087,186 @@ async function adminReferralsPage() {
     });
 
     $$("[data-ref-convert]").forEach(button => {
-        button.addEventListener("click", () => openReferralConversion(button.dataset.refConvert));
+        button.addEventListener("click", () => openReferralConversion({
+            id: button.dataset.refConvert,
+            customer: button.dataset.customer,
+            email: button.dataset.email,
+            phone: button.dataset.phone,
+            agent: button.dataset.agent,
+            requirement: button.dataset.requirement
+        }));
     });
 }
 
-async function openReferralConversion(id) {
-    const projectTitle = prompt("Project title:");
-    if (!projectTitle) return;
-    const description = prompt("Project description:");
-    if (!description) return;
-    const amountText = prompt("Order amount (numbers only):");
-    if (amountText === null || amountText.trim() === "") return;
-    const amount = Number(amountText);
-    if (!Number.isFinite(amount) || amount < 0) return showToast("Enter a valid non-negative amount.","error");
-    const currency = (prompt("Currency (e.g. USD):","USD") || "USD").trim().toUpperCase();
+async function openReferralConversion(referral) {
     try {
-      const result = await api(`${CONFIG.endpoints.adminReferrals}/${id}/convert`,{method:"POST",body:JSON.stringify({project_title:projectTitle,description,amount,currency})});
-      showToast(`Referral converted to ${result.order_code}.`);
-      await adminReferralsPage();
-    } catch(error) { showToast(error.message,"error"); }
+        const developerList = await api(CONFIG.endpoints.developers);
+
+        const wrapper = createModal(`
+        <div class="modal-head">
+            <div>
+                <span class="eyebrow">REFERRAL CONVERSION</span>
+                <h2>Convert referral into an order</h2>
+                <p class="muted">Create an order using the referral details below.</p>
+            </div>
+            <button class="secondary" type="button" data-close aria-label="Close">✕</button>
+        </div>
+
+        <div class="referral-conversion-summary">
+            <div>
+                <span class="referral-summary-label">CUSTOMER</span>
+                <strong>${escapeHTML(referral.customer || "—")}</strong>
+                <small>${escapeHTML(referral.email || referral.phone || "No contact details supplied")}</small>
+            </div>
+            <div>
+                <span class="referral-summary-label">REFERRED BY</span>
+                <strong>${escapeHTML(referral.agent || "—")}</strong>
+            </div>
+            <div class="referral-summary-requirement">
+                <span class="referral-summary-label">ORIGINAL REQUIREMENT</span>
+                <p>${escapeHTML(referral.requirement || "No requirement recorded.")}</p>
+            </div>
+        </div>
+
+        <form id="referralConversionForm">
+            <div class="form-grid">
+                <label class="wide">
+                    Project title *
+                    <input name="project_title" maxlength="160" required
+                        placeholder="e.g. Business website development">
+                </label>
+
+                <label class="wide">
+                    Project description *
+                    <textarea name="description" rows="4" maxlength="5000" required
+                        placeholder="Describe the agreed project scope and deliverables..."></textarea>
+                </label>
+
+                <label>
+                    Order amount *
+                    <input name="amount" type="number" min="0" step="0.01" required
+                        placeholder="0.00">
+                </label>
+
+                <label>
+                    Currency *
+                    <select name="currency" required>
+                        <option value="USD" selected>USD — US Dollar</option>
+                        <option value="RWF">RWF — Rwandan Franc</option>
+                    </select>
+                </label>
+
+                <label>
+                    Priority *
+                    <select name="priority" required>
+                        ${CONFIG.priorities.map(priority => `
+                            <option value="${priority}" ${priority === "normal" ? "selected" : ""}>
+                                ${formatTitle(priority)}
+                            </option>
+                        `).join("")}
+                    </select>
+                </label>
+
+                <label>
+                    Assign developer
+                    <select name="assigned_to">
+                        <option value="">Not assigned yet</option>
+                        ${developerList
+                            .filter(developer => developer.active)
+                            .map(developer => `
+                                <option value="${escapeHTML(developer.id)}">
+                                    ${escapeHTML(developer.name)}
+                                </option>
+                            `).join("")}
+                    </select>
+                </label>
+            </div>
+
+            <p class="referral-conversion-note">
+                The customer and referring agent will remain linked to this order.
+                The agent commission is earned only after the customer fully pays.
+            </p>
+
+            <div class="modal-actions">
+                <button class="secondary" type="button" data-close>Cancel</button>
+                <button class="primary" type="submit">Convert to order</button>
+            </div>
+        </form>
+    `);
+
+    $("#referralConversionForm", wrapper).addEventListener("submit", async event => {
+        event.preventDefault();
+        const form = event.currentTarget;
+        const button = $("button[type='submit']", form);
+        const payload = Object.fromEntries(new FormData(form));
+        payload.amount = Number(payload.amount);
+        payload.assigned_to = payload.assigned_to
+            ? Number(payload.assigned_to)
+            : null;
+
+        if (!Number.isFinite(payload.amount) || payload.amount < 0) {
+            showToast("Enter a valid non-negative order amount.", "error");
+            return;
+        }
+
+        setButtonLoading(button, true, "Converting...");
+        try {
+            const result = await api(
+                `${CONFIG.endpoints.adminReferrals}/${referral.id}/convert`,
+                {
+                    method: "POST",
+                    body: JSON.stringify(payload)
+                }
+            );
+
+            closeModal();
+            showToast(`Referral converted to ${result.order_code}.`);
+            await adminReferralsPage();
+        } catch (error) {
+            showToast(error.message, "error");
+        } finally {
+            if (button.isConnected) setButtonLoading(button, false);
+        }
+    });
+    } catch (error) {
+        showToast(error.message, "error");
+    }
 }
 
 async function adminCommissionsPage() {
     const rows = await api(CONFIG.endpoints.adminCommissions);
-    const tableRows = rows.map(c => `<tr><td>${escapeHTML(c.agent_name)}<small>${escapeHTML(c.agent_email)}</small></td><td>${escapeHTML(c.customer_name)}</td><td>${escapeHTML(c.order_code)}</td><td>${money(c.amount,c.currency)}</td><td><span class="badge ${escapeHTML(c.status)}">${escapeHTML(formatTitle(c.status))}</span></td><td>${c.status === "earned" ? `<button class="primary" data-pay-commission="${c.id}">Mark paid</button>` : c.paid_at ? formatDate(c.paid_at) : "—"}</td></tr>`);
-    $("#content").innerHTML = `<section class="panel"><h2>Agent commissions</h2><p class="muted">Commissions are earned when the linked order is marked fully paid.</p>${simpleTable(["Agent","Customer","Order","Commission","Status","Payout"],tableRows,"No commissions have been earned yet.")}</section>`;
-    $$("[data-pay-commission]").forEach(button => button.addEventListener("click",async()=>{
-      if (!confirm("Confirm that this commission has been paid?")) return;
-      try {
-        await api(`${CONFIG.endpoints.adminCommissions}/${button.dataset.payCommission}/pay`,{method:"POST",body:JSON.stringify({})});
-        showToast("Commission marked as paid.");
-        await adminCommissionsPage();
-      } catch(error) { showToast(error.message,"error"); }
+    const tableRows = rows.map(c => `<tr><td class="person-cell"><strong>${escapeHTML(c.agent_name)}</strong><small>${escapeHTML(c.agent_email)}</small></td><td>${escapeHTML(c.customer_name)}</td><td>${escapeHTML(c.order_code)}</td><td>${money(c.amount,c.currency)}</td><td><span class="badge ${escapeHTML(c.status)}">${escapeHTML(formatTitle(c.status))}</span></td><td>${c.status === "earned" ? `<button class="primary" data-pay-commission="${c.id}">Mark paid</button>` : c.paid_at ? formatDate(c.paid_at) : "—"}</td></tr>`);
+    $("#content").innerHTML = `<section class="panel"><h2>Agent commissions</h2><p class="muted">A commission is <strong>Earned · awaiting payout</strong> once the customer pays in full. It becomes <strong>Paid</strong> only after an administrator records the payment to the agent.</p>${simpleTable(["Agent","Customer","Order","Commission","Status","Payout"],tableRows,"No commissions have been earned yet.")}</section>`;
+    $$("[data-pay-commission]").forEach(button => button.addEventListener("click", () => {
+      const row = button.closest("tr");
+      const agent = row?.querySelector(".person-cell strong")?.textContent || "this agent";
+      const amount = row?.children?.[3]?.textContent?.trim() || "USD $35.00";
+      const wrapper = createModal(`
+        <div class="modal-head">
+          <div><span class="eyebrow">COMMISSION PAYOUT</span><h2>Confirm commission payment</h2></div>
+          <button class="secondary" type="button" data-close>✕</button>
+        </div>
+        <p>You're about to mark <strong>${escapeHTML(amount)}</strong> as paid to <strong>${escapeHTML(agent)}</strong>.</p>
+        <p class="muted">Only continue after the payment has actually been sent to the agent. This action records the payout and sends the agent a notification.</p>
+        <div class="modal-actions">
+          <button class="secondary" type="button" data-close>Cancel</button>
+          <button class="primary" type="button" id="confirmCommissionPayment">Confirm payment</button>
+        </div>
+      `);
+      $("#confirmCommissionPayment", wrapper).addEventListener("click", async event => {
+        const confirmButton = event.currentTarget;
+        setButtonLoading(confirmButton, true, "Recording payment...");
+        try {
+          await api(`${CONFIG.endpoints.adminCommissions}/${button.dataset.payCommission}/pay`, {method:"POST", body:JSON.stringify({})});
+          closeModal();
+          showToast("Payment recorded. The agent has been notified.");
+          await adminCommissionsPage();
+        } catch(error) {
+          showToast(error.message, "error");
+        } finally {
+          if (confirmButton.isConnected) setButtonLoading(confirmButton, false);
+        }
+      });
     }));
 }
 

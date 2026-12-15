@@ -14,6 +14,7 @@ const adminRoutes = require("./src/routes/admin");
 const developerRoutes = require("./src/routes/developer");
 const agentRoutes = require("./src/routes/agent");
 const profileRoutes = require("./src/routes/profile");
+const notificationRoutes = require("./src/routes/notifications");
 
 const app = express();
 const PORT = Number(process.env.PORT || 3000);
@@ -74,6 +75,7 @@ app.use("/api/admin", requireAuth, requireRole("admin"), adminRoutes);
 app.use("/api/developer", requireAuth, requireRole("developer"), developerRoutes);
 app.use("/api/agent", requireAuth, requireRole("agent"), agentRoutes);
 app.use("/api/profile", requireAuth, profileRoutes);
+app.use("/api/notifications", requireAuth, notificationRoutes);
 
 app.get("/api/me", requireAuth, (req, res) => {
   const user = db.prepare("SELECT id,name,email,role,active,bio,profile_image FROM users WHERE id=?").get(req.session.user.id);

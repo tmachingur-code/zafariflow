@@ -70,6 +70,8 @@ npm run dev
 
 Open [http://localhost:3000](http://localhost:3000).
 
+Open the application at https://www.zafari.tech
+
 ---
 
 **ZafariFlow — Simplifying operations, strengthening accountability, and keeping teams connected.**

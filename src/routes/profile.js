@@ -22,7 +22,7 @@ router.get("/", (req, res) => {
 router.get("/photo/:filename", (req, res) => {
   const filename = String(req.params.filename || "");
   const expectedPrefix = `user-${req.user.id}.`;
-  if (!filename.startsWith(expectedPrefix) || !/^user-\\d+\\.(png|jpg|webp)$/.test(filename)) {
+  if (!filename.startsWith(expectedPrefix) || !/^user-\d+\.(png|jpg|webp)$/.test(filename)) {
     return res.status(404).json({ error: "Profile image not found." });
   }
   const filePath = path.join(uploadDir, filename);
@@ -42,7 +42,7 @@ router.patch("/", (req, res) => {
     const match = /^data:(image\/(?:png|jpeg|webp));base64,([A-Za-z0-9+/=]+)$/.exec(String(req.body.imageData));
     if (!match || !allowed.has(match[1])) return res.status(400).json({ error: "Upload a PNG, JPG or WebP image." });
     const buffer = Buffer.from(match[2], "base64");
-    if (!buffer.length || buffer.length > 1024 * 1024) return res.status(400).json({ error: "Profile image must be smaller than 1 MB." });
+    if (!buffer.length || buffer.length > 5 * 1024 * 1024) return res.status(400).json({ error: "Profile image must be 5 MB or smaller." });
     const isPng = buffer.subarray(0, 8).equals(Buffer.from([137,80,78,71,13,10,26,10]));
     const isJpeg = buffer[0] === 0xff && buffer[1] === 0xd8 && buffer[2] === 0xff;
     const isWebp = buffer.toString("ascii", 0, 4) === "RIFF" && buffer.toString("ascii", 8, 12) === "WEBP";

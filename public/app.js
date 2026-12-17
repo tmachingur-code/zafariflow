@@ -1820,7 +1820,7 @@ async function profilePage() {
                     <label>Full name<input name="name" value="${escapeHTML(user.name)}" required maxlength="100"></label>
                     <label>Email address<input value="${escapeHTML(user.email)}" disabled></label>
                     <label class="wide">About me<textarea name="bio" rows="3" maxlength="500" placeholder="A short introduction...">${escapeHTML(user.bio || "")}</textarea></label>
-                    <label class="wide">Profile picture<input type="file" id="profilePhoto" accept="image/png,image/jpeg,image/webp"><small>PNG, JPG or WebP · Maximum 1 MB</small></label>
+                    <label class="wide">Profile picture<input type="file" id="profilePhoto" accept="image/png,image/jpeg,image/webp"><small>PNG, JPG or WebP · Maximum 5 MB</small></label>
                 </div>
                 <div class="modal-actions"><button class="primary" type="submit">Save profile</button></div>
             </form>
@@ -1842,7 +1842,7 @@ async function profilePage() {
         const payload = Object.fromEntries(new FormData(event.currentTarget));
         const file = $("#profilePhoto").files[0];
         if (file) {
-            if (file.size > 1024 * 1024) return showToast("Choose an image smaller than 1 MB.", "error");
+            if (file.size > 5 * 1024 * 1024) return showToast("Choose an image that is 5 MB or smaller.", "error");
             payload.imageData = await new Promise((resolve, reject) => {
                 const reader = new FileReader();
                 reader.onload = () => resolve(reader.result);
@@ -2625,11 +2625,17 @@ async function agentDashboardPage() {
     const referral = data.referrals || {};
     const commission = data.commissions || {};
     $("#content").innerHTML = `
-      <section class="welcome-banner">
+      <section class="welcome-banner agent-welcome-banner">
         <div class="welcome-content"><span class="eyebrow">ZAFARIFLOW AGENT PORTAL</span>
           <h2>Welcome, ${escapeHTML(state.currentUser.name.split(" ")[0])}.</h2>
           <p>Track your referrals and follow your commission progress.</p>
-        </div><div class="welcome-brand"><img src="/assets/images/zafaritech-logo-white.png" alt="ZafariTech logo"></div>
+        </div>
+        <div class="agent-welcome-code">
+          <span class="agent-welcome-code-label">YOUR UNIQUE REFERRAL CODE</span>
+          <strong>${escapeHTML(data.profile?.referral_code || "Not assigned")}</strong>
+          <small>Share this code with your customers</small>
+        </div>
+        <div class="welcome-brand"><img src="/assets/images/zafaritech-logo-white.png" alt="ZafariTech logo"></div>
       </section>
       <section class="dashboard-stats">
         ${renderDashboardStat("Total referrals", referral.total || 0, "♙", "All referrals you've submitted", "agent_referrals_all")}
@@ -2637,19 +2643,17 @@ async function agentDashboardPage() {
         ${renderDashboardStat("Earned commission", money(commission.earned), "$", "Earned after full payment; awaiting payout", "agent_commission_earned")}
         ${renderDashboardStat("Paid commission", money(commission.paid), "↗", "Commission already paid to you", "agent_commission_paid")}
       </section>
-      <section class="panel">
-        <div class="section-head"><div><h2>Your referral details</h2><p class="muted">Share your referral code with your network.</p></div></div>
-        <div class="agent-code"><strong>${escapeHTML(data.profile?.referral_code || "Not assigned")}</strong>
-            <span>Fixed commission: ${money(data.profile?.commission_amount || 35, "USD")} per successful referral</span>
-        </div>
-      </section>
-      <section class="panel">
-        <h2>How commissions work</h2>
-        <p class="muted">
-        You earn a fixed USD $35 commission for each successful referral.
-        The commission is recorded only after the customer pays the full
-        order amount. Partial payments and deposits do not qualify.
-        </p>
+      <section class="agent-info-grid">
+        <article class="panel agent-info-card">
+          <span class="eyebrow">SHARING YOUR CODE</span>
+          <h2>How to use your referral code</h2>
+          <p class="muted">Share the code displayed in your welcome banner whenever you introduce a new customer to ZafariTech. Make sure the team records your code with the referral.</p>
+        </article>
+        <article class="panel agent-info-card">
+          <span class="eyebrow">YOUR COMMISSION</span>
+          <h2>How commissions work</h2>
+          <p class="muted">You earn a fixed USD $35 commission for each successful referral. Commission is recorded only after the customer pays the full order amount. Partial payments and deposits do not qualify.</p>
+        </article>
       </section>
       <section class="panel" id="agentDashboardDetails" hidden></section>`;
     $$("[data-dashboard-status^='agent_']").forEach(card => {

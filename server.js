@@ -40,7 +40,8 @@ app.use(helmet({
     }
   }
 }));
-app.use(express.json({ limit: "2mb" }));
+// A 5 MB image becomes roughly 6.7 MB when sent as base64 JSON.
+app.use(express.json({ limit: "8mb" }));
 app.use(express.urlencoded({ extended: false, limit: "10kb" }));
 
 app.use(session({

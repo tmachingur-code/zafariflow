@@ -92,7 +92,7 @@ app.use((err, req, res, next) => {
   res.status(err.status || 500).json({ error: isProduction ? "Something went wrong. Please try again." : err.message || "Something went wrong." });
 });
 
-const server = app.listen(PORT, () => console.log(`ZafariFlow running at http://localhost:${PORT}`));
+const server = app.listen(PORT, "127.0.0.1", () => console.log(`ZafariFlow running at http://localhost:${PORT}`));
 function shutdown() {
   server.close(() => { db.close(); process.exit(0); });
 }

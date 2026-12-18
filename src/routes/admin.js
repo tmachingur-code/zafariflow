@@ -3,7 +3,7 @@ const db = require("../db");
 const bcrypt = require("bcryptjs");
 const { logActivity } = require("../utils/audit");
 const { createNotification } = require("../utils/notifications");
-const { sendAccountCreatedEmail } = require("../services/email.service");
+const { sendAccountCreatedEmail, sendDeveloperAssignmentEmail } = require("../services/email.service");
 
 router.use("/agents", require("./agent-admin"));
 
@@ -251,11 +251,18 @@ router.post("/orders", (req, res) => {
     "Order created",
     `Order ${code} created${assigned ? ` and assigned to developer #${assigned}` : ""}.`
   );
-  if (assigned) createNotification({
-    userId: assigned, actorId: req.user.id, type: "order_assigned",
-    title: "New project assigned", message: `${code} — ${String(b.project_title).trim()} has been assigned to you.`,
-    targetPage: "my-work", targetId: id
-  });
+  if (assigned) {
+    createNotification({
+      userId: assigned, actorId: req.user.id, type: "order_assigned",
+      title: "New project assigned", message: `${code} — ${String(b.project_title).trim()} has been assigned to you.`,
+      targetPage: "my-work", targetId: id
+    });
+    const developer = db.prepare("SELECT id, name, email FROM users WHERE id = ? AND role = 'developer'").get(assigned);
+    const assignedOrder = db.prepare("SELECT id, order_code, project_title, description, priority, deadline FROM orders WHERE id = ?").get(id);
+    void sendDeveloperAssignmentEmail(developer, assignedOrder).catch(error => {
+      console.error('[email:developer_assignment] Unexpected delivery error:', error.message);
+    });
+  }
 
   res.status(201).json(
     db.prepare("SELECT * FROM orders WHERE id = ?").get(id)
@@ -566,6 +573,15 @@ router.patch("/orders/:id", (req, res) => {
   });
 
   updateOrderAndCommission();
+
+  // Notify only the developer who is newly assigned; never notify the previous developer.
+  if (assigned && assigned !== old.assigned_to) {
+    const developer = db.prepare("SELECT id, name, email FROM users WHERE id = ? AND role = 'developer'").get(assigned);
+    const assignedOrder = db.prepare("SELECT id, order_code, project_title, description, priority, deadline FROM orders WHERE id = ?").get(id);
+    void sendDeveloperAssignmentEmail(developer, assignedOrder).catch(error => {
+      console.error('[email:developer_assignment] Unexpected delivery error:', error.message);
+    });
+  }
 
   res.json(
     db.prepare("SELECT * FROM orders WHERE id = ?").get(id)

@@ -43,5 +43,19 @@ async function sendLoginNotificationEmail(user, context = {}) {
     `Hello ${user.name},\n\nA successful sign-in to your ZafariFlow account was recorded at ${when}.\nBrowser: ${context.userAgent || 'Not available'}\nIP: ${context.ip || 'Not available'}\n\nIf this was not you, change your password and contact an administrator.`,
     `<p>Hello ${escapeHtml(user.name)},</p><p>A successful sign-in to your ZafariFlow account was recorded at ${escapeHtml(when)}.</p><p>If this was not you, change your password and contact an administrator.</p>`);
 }
+async function sendDeveloperAssignmentEmail(developer, order) {
+  if (!developer || !developer.email || !order) return { sent: false };
+  const base = String(process.env.APP_BASE_URL || 'https://zafari.tech').replace(/\/$/, '');
+  const signInUrl = `${base}/`;
+  const title = String(order.project_title || 'New project');
+  const description = String(order.description || 'No description provided.');
+  const priority = String(order.priority || 'normal').replaceAll('_', ' ');
+  const deadline = order.deadline ? String(order.deadline) : 'Not specified';
+  const orderCode = String(order.order_code || `#${order.id || ''}`);
+  const subject = `New project assigned to you: ${orderCode}`;
+  const text = `Hello ${developer.name || 'there'},\n\nA project has been assigned to you in ZafariFlow.\n\nProject: ${title}\nReference: ${orderCode}\nDescription: ${description}\nPriority: ${priority}\nDeadline: ${deadline}\n\nSign in to ZafariFlow: ${signInUrl}\n\nPlease sign in to review the project and submit progress updates.`;
+  const html = `<p>Hello ${escapeHtml(developer.name || 'there')},</p><p>A project has been assigned to you in ZafariFlow.</p><ul><li><strong>Project:</strong> ${escapeHtml(title)}</li><li><strong>Reference:</strong> ${escapeHtml(orderCode)}</li><li><strong>Description:</strong> ${escapeHtml(description)}</li><li><strong>Priority:</strong> ${escapeHtml(priority)}</li><li><strong>Deadline:</strong> ${escapeHtml(deadline)}</li></ul><p><a href="${escapeHtml(signInUrl)}">Sign in to ZafariFlow</a> to review the project and submit progress updates.</p>`;
+  return sendTracked('developer_assignment', developer.email, subject, text, html);
+}
 function escapeHtml(value) { return String(value || '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c])); }
-module.exports = { sendAccountCreatedEmail, sendLoginNotificationEmail };
+module.exports = { sendAccountCreatedEmail, sendLoginNotificationEmail, sendDeveloperAssignmentEmail };

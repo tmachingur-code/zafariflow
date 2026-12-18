@@ -3,6 +3,7 @@ const db = require("../db");
 const bcrypt = require("bcryptjs");
 const { logActivity } = require("../utils/audit");
 const { createNotification } = require("../utils/notifications");
+const { sendAccountCreatedEmail } = require("../services/email.service");
 
 router.use("/agents", require("./agent-admin"));
 
@@ -725,11 +726,9 @@ router.post("/developers", (req, res) => {
       `Developer #${result.lastInsertRowid} (${email}) created.`
     );
 
-    res.status(201).json({
-      id: Number(result.lastInsertRowid),
-      name,
-      email
-    });
+    const createdUser = { id: Number(result.lastInsertRowid), name: String(name).trim(), email: String(email).trim() };
+    res.status(201).json(createdUser);
+    void sendAccountCreatedEmail(createdUser);
 
   } catch (e) {
     if (String(e.message).includes("UNIQUE")) {
@@ -926,16 +925,18 @@ router.post("/referrals", (req, res) => {
         customer_email,
         customer_phone,
         business_need,
-        commission_rate
+        commission_rate,
+        referral_code
       )
-      VALUES (?, ?, ?, ?, ?, ?)
+      VALUES (?, ?, ?, ?, ?, ?, (SELECT referral_code FROM agent_profiles WHERE user_id=?))
     `).run(
       agentId,
       customerName,
       customerEmail || null,
       customerPhone || null,
       businessNeed,
-      FIXED_COMMISSION
+      FIXED_COMMISSION,
+      agentId
     );
 
     const id = Number(result.lastInsertRowid);

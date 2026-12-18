@@ -71,6 +71,7 @@ app.use((req, res, next) => {
 });
 app.use(csrfProtection);
 app.use("/api/auth/login", rateLimit({ windowMs: 15 * 60 * 1000, limit: 8, standardHeaders: true, legacyHeaders: false }));
+app.use("/api/auth/2fa", rateLimit({ windowMs: 15 * 60 * 1000, limit: 10, standardHeaders: true, legacyHeaders: false }));
 app.use("/api/auth", authRoutes);
 app.use("/api/admin", requireAuth, requireRole("admin"), adminRoutes);
 app.use("/api/developer", requireAuth, requireRole("developer"), developerRoutes);

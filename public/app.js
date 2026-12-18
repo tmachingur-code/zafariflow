@@ -477,11 +477,13 @@ async function handleLogin(event) {
             body: JSON.stringify(credentials)
         });
 
-        state.currentUser = result.user;
         state.csrfToken = result.csrfToken;
-
+        if (result.twoFactorRequired) {
+            await renderAdminTwoFactorChallenge(Boolean(result.setupRequired));
+            return;
+        }
+        state.currentUser = result.user;
         form.reset();
-
         showApplication();
 
     } catch (error) {
@@ -489,6 +491,49 @@ async function handleLogin(event) {
     } finally {
         setButtonLoading(button, false);
     }
+}
+
+async function renderAdminTwoFactorChallenge(setupRequired) {
+    const card = $("#loginForm");
+    if (!card) return;
+    let setup = null;
+    if (setupRequired) setup = await api("/api/auth/2fa/setup", { method: "POST", body: JSON.stringify({}) });
+    card.innerHTML = `
+      <img class="login-logo" src="/assets/images/zafaritech-logo.png" alt="ZafariTech logo">
+      <p class="eyebrow">ADMINISTRATOR SECURITY</p>
+      <h1>${setupRequired ? "Set up two-factor authentication" : "Verify your identity"}</h1>
+      <p class="muted">${setupRequired ? "Add this key to Google Authenticator, Microsoft Authenticator or another TOTP app. Enter the six-digit code to finish setup." : "Enter the six-digit code from your authenticator app. You may also use an unused backup code."}</p>
+      ${setupRequired ? `<label>Authenticator setup key<input readonly value="${escapeHTML(setup.secret)}" onclick="this.select()"></label><p class="muted">Manual setup key. Keep it private. You can also add the otpauth URI to a compatible authenticator.</p>` : ""}
+      <label>Verification code<input id="adminTotpCode" inputmode="numeric" autocomplete="one-time-code" maxlength="10" required></label>
+      <button type="button" class="primary full" id="verifyAdminTotp">${setupRequired ? "Enable 2FA and sign in" : "Verify and sign in"}</button>
+      <p id="loginError" class="error" role="alert"></p>
+      <button type="button" class="secondary full" id="cancelAdminTotp">Back to sign in</button>
+    `;
+    $("#cancelAdminTotp")?.addEventListener("click", () => window.location.reload());
+    $("#verifyAdminTotp")?.addEventListener("click", async buttonEvent => {
+      const button = buttonEvent.currentTarget;
+      const token = $("#adminTotpCode")?.value.trim();
+      const error = $("#loginError");
+      if (!token) { if (error) error.textContent = "Enter your verification code."; return; }
+      setButtonLoading(button, true, "Verifying...");
+      try {
+        const result = await api(setupRequired ? "/api/auth/2fa/confirm" : "/api/auth/2fa/verify", {
+          method: "POST", body: JSON.stringify({ token })
+        });
+        state.currentUser = result.user;
+        state.csrfToken = result.csrfToken;
+        if (Array.isArray(result.backupCodes) && result.backupCodes.length) {
+          card.innerHTML = `<h1>Save your backup codes</h1><p class="muted">These codes are shown once. Store them somewhere secure.</p><textarea readonly rows="8">${result.backupCodes.join("\n")}</textarea><button id="continueAfterBackup" class="primary full" type="button">I have saved my codes</button>`;
+          $("#continueAfterBackup")?.addEventListener("click", showApplication);
+          return;
+        }
+        showApplication();
+      } catch (error) {
+        if ($( "#loginError")) $("#loginError").textContent = error.message;
+      } finally {
+        if (button.isConnected) setButtonLoading(button, false);
+      }
+    });
 }
 
 async function handleLogout() {
@@ -2812,6 +2857,9 @@ function agentModal() {
             <label>Temporary password
                 <input name="password" type="password" minlength="12" autocomplete="new-password" required>
             </label>
+            <label>Referral code (optional)
+                <input name="referral_code" placeholder="Auto-generate if left blank" pattern="ZAF-SELL-[0-9]{3,6}" maxlength="15">
+            </label>
             <p class="muted">Agents earn a fixed USD $35 commission for each successful referral after the customer pays in full. Share temporary credentials securely.</p>
             <div class="modal-actions">
                 <button class="secondary" type="button" data-close>Cancel</button>
@@ -2861,6 +2909,9 @@ async function adminAgentsPage() {
           >
             ${a.active ? "Deactivate" : "Activate"}
           </button>
+          <button class="secondary" type="button" data-agent-edit="${a.id}" data-name="${escapeHTML(a.name)}" data-code="${escapeHTML(a.referral_code)}">Edit</button>
+          <button class="secondary" type="button" data-agent-archive="${a.id}" data-name="${escapeHTML(a.name)}">Archive</button>
+          <button class="secondary" type="button" data-agent-history="${a.id}">Code history</button>
         </td>
       </tr>
     `);
@@ -2869,7 +2920,7 @@ async function adminAgentsPage() {
       ${renderSectionHeading(
         "Agent accounts",
         "Manage referral partners and their accounts",
-        '<button class="primary" id="addAgentButton" type="button">+ Add agent</button>'
+        '<div class="agent-toolbar-actions"><button class="secondary" id="viewArchivedAgents" type="button">Archived agents</button><button class="primary" id="addAgentButton" type="button">+ Add agent</button></div>'
       )}
       <section class="panel">
         <p class="muted">Agents earn a fixed USD $35 commission for each successful referral after the customer pays the full order amount.</p>
@@ -2882,6 +2933,7 @@ async function adminAgentsPage() {
     `;
 
     $("#addAgentButton")?.addEventListener("click", agentModal);
+    $("#viewArchivedAgents")?.addEventListener("click", archivedAgentsPage);
 
     $$("[data-agent-toggle]").forEach(button => {
       button.addEventListener("click", async () => {
@@ -2904,6 +2956,32 @@ async function adminAgentsPage() {
         }
       });
     });
+    $$("[data-agent-edit]").forEach(button => button.addEventListener("click", async () => {
+      const name = prompt("Agent name:", button.dataset.name); if (name === null) return;
+      const referral_code = prompt("New referral code (ZAF-SELL-001):", button.dataset.code); if (referral_code === null) return;
+      try { await api(`${CONFIG.endpoints.agents}/${button.dataset.agentEdit}`, { method:"PATCH", body:JSON.stringify({name,referral_code}) }); showToast("Agent updated."); await adminAgentsPage(); }
+      catch (error) { showToast(error.message,"error"); }
+    }));
+    $$("[data-agent-archive]").forEach(button => button.addEventListener("click", async () => {
+      if (!confirm(`Archive ${button.dataset.name}? Their referrals and commissions will be retained.`)) return;
+      try { await api(`${CONFIG.endpoints.agents}/${button.dataset.agentArchive}`, { method:"DELETE", body:JSON.stringify({}) }); showToast("Agent archived; history retained."); await adminAgentsPage(); }
+      catch (error) { showToast(error.message,"error"); }
+    }));
+    $$("[data-agent-history]").forEach(button => button.addEventListener("click", async () => {
+      try { const history = await api(`${CONFIG.endpoints.agents}/${button.dataset.agentHistory}/referral-codes`); alert(history.map(item => `${item.referral_code} · ${item.status} · ${item.assigned_at}`).join("\n") || "No code history."); }
+      catch (error) { showToast(error.message,"error"); }
+    }));
+}
+
+async function archivedAgentsPage() {
+    const rows = await api(`${CONFIG.endpoints.agents}/archived`);
+    const tableRows = rows.map(agent => `<tr><td class="person-cell"><strong>${escapeHTML(agent.name)}</strong><small>${escapeHTML(agent.email)}</small></td><td><code>${escapeHTML(agent.referral_code || "—")}</code></td><td>${Number(agent.referral_count || 0)}</td><td>${escapeHTML(formatDateTime(agent.archived_at))}</td><td><button class="secondary" type="button" data-agent-restore="${agent.id}">Restore</button></td></tr>`);
+    $("#content").innerHTML = `${renderSectionHeading("Archived agents", "Archived accounts retain their referral and commission history.", '<button class="secondary" id="backToAgents" type="button">Back to agents</button>')}<section class="panel">${simpleTable(["Agent","Last referral code","Referrals","Archived","Action"],tableRows,"No archived agents.")}</section>`;
+    $("#backToAgents")?.addEventListener("click",adminAgentsPage);
+    $$('[data-agent-restore]').forEach(button => button.addEventListener("click",async()=>{
+      try { await api(`${CONFIG.endpoints.agents}/${button.dataset.agentRestore}/restore`,{method:"PATCH",body:JSON.stringify({})}); showToast("Agent restored as inactive."); await archivedAgentsPage(); }
+      catch(error){showToast(error.message,"error");}
+    }));
 }
 
 function renderReferralTimeline(events) {
@@ -3037,7 +3115,7 @@ async function adminReferralsPage() {
                 </div>
                 <button class="primary" id="openAdminReferralModal" type="button" ${activeAgents.length ? "" : "disabled"}>+ Add referral</button>
             </div>
-            ${!activeAgents.length ? `<div class="empty-state"><h3>No active agents available</h3><p>Create or activate an agent account before adding a referral.</p></div>` : ""}
+            ${!activeAgents.length ? `<div class="empty-state"><h3>No active agents available</h3><p>Create or activate an agent account before adding a referral.</p><button class="secondary" id="goToAgentManagement" type="button">Manage agents</button></div>` : ""}
         </section>
 
         <section class="panel">
@@ -3054,6 +3132,7 @@ async function adminReferralsPage() {
     `;
 
     $("#openAdminReferralModal")?.addEventListener("click", () => adminReferralModal(activeAgents));
+    $("#goToAgentManagement")?.addEventListener("click", () => loadPage("agents"));
 
     $$("[data-admin-referral-timeline]").forEach(button => {
         button.addEventListener("click", async () => {

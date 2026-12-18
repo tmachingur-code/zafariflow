@@ -108,9 +108,9 @@ router.post("/referrals", (req, res) => {
     const result = db.prepare(`
       INSERT INTO referrals (
         agent_id, customer_name, customer_email, customer_phone,
-        business_need, commission_rate
-      ) VALUES (?, ?, ?, ?, ?, ?)
-    `).run(req.user.id, customerName, email || null, phone || null, need, FIXED_COMMISSION);
+        business_need, commission_rate, referral_code
+      ) VALUES (?, ?, ?, ?, ?, ?, (SELECT referral_code FROM agent_profiles WHERE user_id=?))
+    `).run(req.user.id, customerName, email || null, phone || null, need, FIXED_COMMISSION, req.user.id);
 
     const referralId = Number(result.lastInsertRowid);
     recordReferralEvent(referralId, "submitted", "Referral submitted by agent.", req.user.id);

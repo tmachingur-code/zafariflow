@@ -2792,3 +2792,9 @@ button {
         font-size: clamp(17px, 5vw, 21px);
     }
 }
+
+
+/* Agent management actions and referral empty state */
+.agent-toolbar-actions { display:flex; align-items:center; justify-content:flex-end; flex-wrap:wrap; gap:10px; }
+#goToAgentManagement { margin-top:12px; }
+#openAdminReferralModal:disabled { opacity:.58; cursor:not-allowed; }
